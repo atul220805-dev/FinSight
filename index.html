@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FinSight · Research desk</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#163634;font:15px/1.55 system-ui}
+header{background:#103532;color:white;padding:18px 6%;display:flex;align-items:center;gap:16px}
+header b{font: bold 27px Georgia}header span,small{font-size:12px;letter-spacing:1px}
+header span{color:#b2dfca}main{max-width:1230px;margin:40px auto;padding:0 4%;display:grid;grid-template-columns:1fr 320px;gap:30px}
+h1{font:normal clamp(32px,4vw,48px) Georgia;margin:4px 0 20px}h2{font-size:18px;margin:0 0 14px}
+article,form,aside section{background:white;border:1px solid #dae3dd;border-radius:15px;padding:21px;margin-bottom:16px}
+input,select,button{font:inherit;color:inherit;padding:10px;border:1px solid #ccd9d3;border-radius:8px;background:white;max-width:100%}
+input:not([type=checkbox]),aside select{width:100%;margin:5px 0 10px}button{cursor:pointer;background:#126752;color:white;border:0;padding:11px 16px;font-weight:600}
+button:hover{background:#19473e}.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#scope{flex:1;min-width:130px}#q{padding:15px;font-size:17px}
+small,article b{color:#16674f;font-weight:650}article,p,#files{overflow-wrap:anywhere}
+article p{margin-bottom:0}#answer:not(:empty){background:#dff2e9;padding:20px;border-radius:12px;white-space:pre-wrap}
+#files button,.link{background:none;color:#136554;padding:4px;text-decoration:underline;font-weight:500}
+#files div{border-top:1px solid #eee;padding:9px 0}output{display:block;font-size:23px}
+@media(max-width:800px){main{display:block;margin-top:20px}}
+</style>
+<header><b>FinSight</b><span> / &nbsp; RESEARCH DESK</span></header>
+<main><section>
+<small>01 &nbsp; / &nbsp; REPORT SEARCH</small>
+<h1>Find the evidence.</h1>
+<form id="search">
+<div class="row"><select id="scope" aria-label="Report"></select><select id="mode" aria-label="Search method"><option value="bm25">BM25 · offline</option><option value="dense">Dense · Ollama</option><option value="hybrid">Hybrid · Ollama</option></select></div>
+<input id="q" required maxlength="600" aria-label="Question" placeholder="What drove the change in operating margin?">
+<div class="row"><button>Search reports</button><select id="ai" aria-label="Answer provider"><option value="">Excerpts only</option><option value="gemini">Gemini · cloud</option><option value="ollama">Ollama · local</option></select></div>
+<p id="notice" hidden>Gemini receives your question and up to five excerpts with filenames and page numbers. Use only public or fictional data. API charges may apply.</p></form>
+<p id="status" role="status"></p><p id="answer"></p><div id="results"></div>
+</section><aside>
+<section><small>02 &nbsp; / &nbsp; SOURCES</small><h2>Report library</h2>
+<button id="demo">Load fictional demo</button>
+<p>Or add a text PDF up to 25 MB.</p><input type="file" id="upload" aria-label="Upload PDF" accept=".pdf">
+<div id="files"></div></section>
+<form id="calc"><small>03 &nbsp; / &nbsp; CALCULATOR</small><h2>Check the numbers</h2>
+<select id="kind" aria-label="Calculation"><option value="cagr">CAGR</option><option value="growth">Total growth</option><option value="margin">Operating margin</option></select>
+<label><span id="first">Starting value</span><input required id="a" type="number" step="any" value="800"></label>
+<label><span id="last">Ending value</span><input required id="b" type="number" step="any" value="1058"></label>
+<label id="period">Years elapsed<input required id="years" type="number" min="1" max="100" value="2"></label>
+<button>Calculate</button><output id="out"></output><div id="formula"></div>
+</form></aside></main>
+<script>
+const $=id=>document.getElementById(id)
+async function api(path,method='GET',data){
+ const form=data instanceof FormData
+ const response=await fetch(path,{method,body:form?data:JSON.stringify(data),headers:form?{}:{'Content-Type':'application/json'}})
+ const obj=await response.json()
+ if(!response.ok)throw Error(typeof obj.detail==='string'?obj.detail:'Check the input values.')
+ return obj
+}
+function clearResults(){ $('answer').textContent=''; $('results').replaceChildren() }
+async function refresh(){
+ const reports=await api('/reports')
+ clearResults()
+ $('files').replaceChildren();$('scope').replaceChildren(new Option('All reports',''))
+ for(const r of reports){
+  $('scope').add(new Option(r.name,r.name))
+  const div=document.createElement('div'),btn=document.createElement('button')
+  div.append(r.name+' · '+r.pages+' text pages ');btn.textContent='Remove'
+  btn.onclick=async()=>{if(confirm('Remove '+r.name+'?')){await api('/reports?name='+encodeURIComponent(r.name),'DELETE');await refresh()}}
+  div.append(btn);$('files').append(div)
+ }
+ $('status').textContent=reports.length?'Search across '+reports.length+' reports or select one above.':'Start with the fictional demo or upload your first report.'
+}
+window.onunhandledrejection=e=>$('status').textContent=e.reason.message
+$('upload').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return
+ const data=new FormData();data.append('file',f);e.target.value=''
+ $('status').textContent='Reading PDF…';await api('/reports','POST',data);await refresh()
+}
+$('demo').onclick=async()=>{
+ await api('/demo','POST');await refresh();$('q').value='What drove the operating margin decline at Cedar?'
+ $('mode').value='bm25';$('ai').value='';$('notice').hidden=true;$('search').requestSubmit()
+}
+$('scope').onchange=clearResults
+$('ai').onchange=()=>{clearResults();$('notice').hidden=$('ai').value!=='gemini'}
+$('search').onsubmit=async e=>{
+ e.preventDefault();clearResults();$('status').textContent='Searching…'
+ const data=await api('/ask','POST',{question:$('q').value,report:$('scope').value,mode:$('mode').value,generate:!!$('ai').value,provider:$('ai').value||'ollama'})
+ $('status').textContent=data.sources.length?data.sources.length+' matching excerpts · Check each claim against the original PDF.':'No matching excerpts. Try another keyword.'
+ $('answer').textContent=data.answer
+ data.sources.forEach((s,i)=>{
+  const card=document.createElement('article'),tag=document.createElement('b'),p=document.createElement('p')
+  tag.textContent='['+(i+1)+']  '+s.name+'  /  PDF page '+s.page;p.textContent=s.body
+  card.append(tag,p);$('results').append(card)
+ })
+}
+$('kind').onchange=()=>{
+ const m=$('kind').value==='margin'
+ $('first').textContent=m?'Operating profit':'Starting value';$('last').textContent=m?'Revenue':'Ending value'
+ $('period').hidden=$('years').disabled=$('kind').value!=='cagr'
+}
+$('calc').oninput=()=>{$('out').textContent=$('formula').textContent=''}
+$('calc').onsubmit=async e=>{
+ e.preventDefault()
+ const kind=$('kind').value,a=+$('a').value,b=+$('b').value,years=kind==='cagr'?+$('years').value:1
+ try{
+ const res=await api('/calculate','POST',{kind,a,b,years})
+ $('out').textContent=res.percent+'%'
+ $('formula').textContent=({margin:a+' / '+b,growth:b+' / '+a+' − 1',cagr:'('+b+' / '+a+')^(1/'+years+') − 1'})[kind]+' (as %)'
+ }catch(err){$('out').textContent=err.message}
+}
+refresh()
+</script></html>
